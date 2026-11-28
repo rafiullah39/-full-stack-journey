@@ -1,0 +1,200 @@
+@host = http://localhost:3000
+@token = {{login.response.body.$.data.access_token}}
+@adminToken = {{adminLogin.response.body.$.data.access_token}}
+@orderId = {{order.response.body.$.data.id}}
+
+# HOW TO USE: send requests from top to bottom. Signup/Login first - they save the token
+# automatically, so the other requests can use {{token}} / {{adminToken}}.
+# (If you restart the server, all data resets: run Signup + Login again.)
+
+############################ AUTH ############################
+
+### 1. Signup (public)
+POST {{host}}/auth/signup
+Content-Type: application/json
+
+{"name":"Rafi","email":"rafi@test.com","password":"123456","confirmPassword":"123456"}
+
+### 2. Login as customer (public) - saves the token
+# @name login
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{"email":"rafi@test.com","password":"123456"}
+
+### 3. Login as admin (built-in admin account) - saves the admin token
+# @name adminLogin
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{"email":"admin@rc.com","password":"admin123"}
+
+### 4. Who am I? (needs token)
+GET {{host}}/auth/me
+Authorization: Bearer {{token}}
+
+############################ PRODUCTS ############################
+
+### 5. All products (public)
+GET {{host}}/products
+
+### 6. Products by category (public)
+GET {{host}}/products?category=Waistcoats
+
+### 7. Categories (public)
+GET {{host}}/products/categories
+
+### 8. One product (public)
+GET {{host}}/products/1
+
+### 9. Reviews of a product (public)
+GET {{host}}/products/1/reviews
+
+### 10. Add review (needs token)
+POST {{host}}/products/1/reviews
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"rating":5,"comment":"Great quality"}
+
+############################ CART (needs token) ############################
+
+### 11. Add to cart
+POST {{host}}/cart
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"productId":1,"size":"M"}
+
+### 12. View cart
+GET {{host}}/cart
+Authorization: Bearer {{token}}
+
+### 13. Change quantity (0 removes the item)
+PATCH {{host}}/cart/quantity
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"productId":1,"size":"M","qty":3}
+
+### 14. Change size
+PATCH {{host}}/cart/size
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"productId":1,"size":"M","newSize":"L"}
+
+### 15. Remove one item (size in the URL is checked by ParseSizePipe)
+DELETE {{host}}/cart/items/1/L
+Authorization: Bearer {{token}}
+
+### 16. Empty the cart
+DELETE {{host}}/cart
+Authorization: Bearer {{token}}
+
+############################ ORDERS ############################
+
+### 17. Checkout - Cash on Delivery (add something to the cart first!)
+# @name order
+POST {{host}}/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Rafi",
+  "phone": "03001234567",
+  "email": "rafi@test.com",
+  "city": "Islamabad",
+  "zip": "44000",
+  "address": "House 1, Street 2",
+  "note": "Call before delivery",
+  "paymentMethod": "Cash on Delivery"
+}
+
+### 18. Checkout - Card (add something to the cart first!)
+POST {{host}}/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Rafi",
+  "phone": "03001234567",
+  "email": "rafi@test.com",
+  "city": "Islamabad",
+  "address": "House 1, Street 2",
+  "paymentMethod": "Card",
+  "card": { "number": "4111 1111 1111 1111", "name": "Rafi", "expiry": "12/28", "cvv": "123" }
+}
+
+### 19. My orders
+GET {{host}}/orders/my
+Authorization: Bearer {{token}}
+
+### 20. One of my orders
+GET {{host}}/orders/{{orderId}}
+Authorization: Bearer {{token}}
+
+### 21. Cancel my order (only while status is "Placed")
+PATCH {{host}}/orders/{{orderId}}/cancel
+Authorization: Bearer {{token}}
+
+############################ ADMIN ONLY (RolesGuard) ############################
+
+### 22. All orders
+GET {{host}}/orders
+Authorization: Bearer {{adminToken}}
+
+### 23. Change order status
+PATCH {{host}}/orders/{{orderId}}/status
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"status":"Shipped"}
+
+### 24. Create product
+POST {{host}}/products
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"name":"Karakul Cap","cat":"Caps","price":4500,"desc":"Winter cap","tag":"Winter Heritage"}
+
+### 25. Update product
+PATCH {{host}}/products/7
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"price":5000}
+
+### 26. Delete product
+DELETE {{host}}/products/7
+Authorization: Bearer {{adminToken}}
+
+############################ PIPELINE FAILURE TESTS ############################
+
+### F1. No token -> GUARD blocks (401)
+GET {{host}}/cart
+
+### F2. Customer on admin route -> ROLES GUARD blocks (403)
+POST {{host}}/products
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"name":"X","cat":"Y","price":100,"desc":"d"}
+
+### F3. Bad body -> VALIDATION PIPE blocks (400, list of messages)
+POST {{host}}/auth/signup
+Content-Type: application/json
+
+{"name":"","email":"bad","password":"1","confirmPassword":"1","extra":true}
+
+### F4. Bad id in URL -> ParseIntPipe blocks (400)
+GET {{host}}/products/abc
+
+### F5. Bad size in URL -> custom ParseSizePipe blocks (400)
+DELETE {{host}}/cart/items/1/Q
+Authorization: Bearer {{token}}
+
+### F6. Someone else's order -> service throws Forbidden (403)
+# (sign up a 2nd user, log in as them, then open an order id of the first user)
+GET {{host}}/orders/{{orderId}}
+Authorization: Bearer {{adminToken}}
