@@ -68,6 +68,10 @@ jobs:
           docker compose config --quiet
           docker compose up --build -d --wait --wait-timeout 180
           node -e "fetch('http://127.0.0.1:8080/api/products').then(async r => { const body = await r.json(); if (!r.ok || !body.success || body.data.length < 6) process.exit(1); console.log('Docker web/API/database integration passed') }).catch(() => process.exit(1))"
+      - name: Show container logs on failure
+        if: failure()
+        working-directory: 241926_Full_Stack_Lab_13
+        run: docker compose logs --no-color api db || true
       - name: Stop the Docker stack
         if: always()
         working-directory: 241926_Full_Stack_Lab_13
