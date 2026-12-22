@@ -1,0 +1,133 @@
+name: Full Stack Lab 13 CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '241926_Full_Stack_Lab_13/**'
+      - '.github/workflows/full-stack-lab-13.yml'
+  pull_request:
+    paths:
+      - '241926_Full_Stack_Lab_13/**'
+      - '.github/workflows/full-stack-lab-13.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: lab13-ci-password
+          POSTGRES_DB: rafis_collection_lab13
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rafis_collection_lab13"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: lab13-ci-password
+      DB_NAME: rafis_collection_lab13
+      JWT_SECRET: lab13-ci-only-secret-at-least-24-characters
+      SEED_ADMIN_EMAIL: admin@lab13.example.test
+      SEED_ADMIN_PASSWORD: lab13-ci-admin-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            241926_Full_Stack_Lab_13/ecommerce-api/package-lock.json
+            241926_Full_Stack_Lab_13/store-react/package-lock.json
+      - name: Build API and test database request flow
+        working-directory: 241926_Full_Stack_Lab_13/ecommerce-api
+        run: |
+          npm ci
+          npm run build
+          npm run db:migrate
+          npm run db:seed
+          npm test
+      - name: Build React storefront
+        working-directory: 241926_Full_Stack_Lab_13/store-react
+        run: |
+          npm ci
+          npm run build
+      - name: Build and run the full Docker stack
+        working-directory: 241926_Full_Stack_Lab_13
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose up --build -d --wait --wait-timeout 180
+          node -e "fetch('http://127.0.0.1:8080/api/products').then(async r => { const body = await r.json(); if (!r.ok || !body.success || body.data.length < 6) process.exit(1); console.log('Docker web/API/database integration passed') }).catch(() => process.exit(1))"
+      - name: Stop the Docker stack
+        if: always()
+        working-directory: 241926_Full_Stack_Lab_13
+        run: docker compose down || true
+
+  images:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Sign in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish API image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./241926_Full_Stack_Lab_13/ecommerce-api
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ghcr.io/rafiullah39/full-stack-lab-13-api:${{ github.sha }}
+            ghcr.io/rafiullah39/full-stack-lab-13-api:latest
+      - name: Build and publish web image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./241926_Full_Stack_Lab_13/store-react
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ghcr.io/rafiullah39/full-stack-lab-13-web:${{ github.sha }}
+            ghcr.io/rafiullah39/full-stack-lab-13-web:latest
+
+  deploy:
+    needs: images
+    if: github.event_name != 'pull_request' && vars.LAB13_DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment: lab13-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.LAB13_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LAB13_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Deploy published images
+        env:
+          DEPLOY_HOST: ${{ vars.LAB13_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.LAB13_DEPLOY_USER }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          scp 241926_Full_Stack_Lab_13/compose.deploy.yaml "$DEPLOY_USER@$DEPLOY_HOST:~/lab13/compose.deploy.yaml"
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd ~/lab13 && IMAGE_TAG=$IMAGE_TAG docker compose -f compose.deploy.yaml pull && IMAGE_TAG=$IMAGE_TAG docker compose -f compose.deploy.yaml up -d --no-build --wait"
