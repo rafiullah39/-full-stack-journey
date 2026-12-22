@@ -22,6 +22,9 @@ services:
     environment:
       DB_HOST: db
       DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:-rafis_collection_lab13}
     depends_on:
       db:
         condition: service_healthy
